@@ -1,0 +1,32 @@
+# ---- 密钥，绝对不能提交 ----
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# ---- 虚拟环境 ----
+.venv/
+venv/
+.venv_*/
+
+# ---- 数据与产物体积大 ----
+data/
+*.sqlite3
+*.db
+*.csv
+!notes/*.csv
+
+# ---- IDE / 系统 ----
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
