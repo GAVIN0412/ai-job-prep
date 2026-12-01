@@ -31,6 +31,8 @@
 | 11.28 | 环境 | `ModuleNotFoundError: No module named 'distutils'` | Python 3.12 起官方移除了 distutils（PEP 632），而旧版 pip 20.3.4 内部还在 import 它，于是启动即崩；本质是「新解释器 + 老工具」不兼容 | 项目统一钉死 Python 3.13，不用系统默认解释器；用 `python -V` 和提示符 `(.venv)` 双重确认 | √ |
 | 11.28 | 环境 | `UnicodeEncodeError: 'ascii' codec can't encode characters` | `.env` 里的 API key 带了中文占位符，httpx 在发请求头时按 ASCII 编码失败；报错栈里完全看不出是 key 的问题 | 所有密钥、header 值只用 ASCII；配置读进来后先断言无中文 | √ |
 | 11.30 | 概念 | `HTTP/1.1 400 Bad Request` → `Error code: 400 - 模型不存在，请检查模型代码。` | `model` 参数写了一个服务端不存在的模型名，服务端在**参数校验阶段**就拒绝，请求根本没进推理。400 属于客户端错误（4xx），重试时请求内容一模一样，结果必然一样，所以正确做法是抛出不重试。日志里那行 `HTTP Request … 400` 是 httpx 的访问日志，它证明请求确实发出去了、对端确实回了——可以和「网络不通」明确区分开 | 模型名只从 `.env` 读，且必须与 `BASE_URL` 同源（智谱地址配 `glm-*`，百炼地址配 `qwen-*`）；换服务商时两个字段一起改；正式跑之前先做一次最小调用体检 | √ |
+| 12.01 | 概念 | `ModuleNotFoundError: No module named 'app'`（执行 `python app\main.py`） | 直接指定文件路径时，Python 把 `app\` 目录当作搜索根，`app` 这个包名从命名空间里消失，`from app.llm.client import ...` 自然找不到。`-m` 的做法是把**当前目录**加入搜索路径、再按模块名执行，所以包名保留完整 | 带包的项目一律用 `python -m 包名.模块名`；判断是否踩坑看 traceback 第一行是文件路径还是模块名 | √ |
+
 
 
 ---
