@@ -14,16 +14,16 @@ class RateLimitError(RetryableError):
 class ServerError(RetryableError):
     pass
 
-class NetworkError (RetryableError):
+class NetworkError(RetryableError):
     pass
 
-class AuthError (LLMError):
+class AuthError(LLMError):
     pass
 
 class BadRequestError(LLMError):
     pass
 
-class FatalError (LLMError):
+class FatalError(LLMError):
     pass
 
 def map_openai_error(e: Exception) -> LLMError:

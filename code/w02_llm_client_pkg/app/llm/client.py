@@ -10,10 +10,9 @@ import time
 
 from openai import OpenAI
 
-from app.llm.exceptions import LLMError, map_openai_error
-
-
 from app.config import LLMConfig
+from app.llm.exceptions import LLMError, map_openai_error
+from app.llm.log import truncate
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +41,7 @@ class LLMClient:
         last_err: LLMError | None = None
 
         for i in range(retries):
+            t0 = time.perf_counter()
             try:
                 resp = self.client.chat.completions.create(
                     model=self.cfg.model,
@@ -50,21 +50,42 @@ class LLMClient:
                         {"role": "user", "content": prompt},
                     ],
                 )
-                return resp.choices[0].message.content or "", resp.usage.total_tokens
+                ans = resp.choices[0].message.content or ""
+                tokens = resp.usage.total_tokens
+                log.info(
+                    "调用成功 model=%s tokens=%s latency=%.0fms prompt=%r",
+                    self.cfg.model, tokens,
+                    (time.perf_counter() - t0) * 1000,
+                    truncate(prompt, 50),
+                )
+                return ans, tokens
 
             except Exception as e:
                 err = map_openai_error(e)
+                elapsed = (time.perf_counter() - t0) * 1000
 
+                # 分支一：不可重试，立刻抛出
                 if not err.retryable:
-                    log.error("不可重试：%s", type(err).__name__)
+                    log.error(
+                        "不可重试 type=%s status=%s attempt=%d/%d elapsed=%.0fms prompt=%r err=%s",
+                        type(err).__name__,
+                        getattr(e, "status_code", "-"),
+                        i + 1, retries, elapsed,
+                        truncate(prompt, 50),
+                        truncate(str(err), 120),
+                    )
                     raise err from e
 
+                # 分支二：可重试，等待后再来
                 last_err = err
                 if i < retries - 1:
                     wait = 2 ** i
                     log.warning(
-                        "可重试 %s，%ss 后重试（第 %s/%s 次）",
-                        type(err).__name__, wait, i + 1, retries,
+                        "可重试 type=%s attempt=%d/%d elapsed=%.0fms wait=%ss prompt=%r err=%s",
+                        type(err).__name__,
+                        i + 1, retries, elapsed, wait,
+                        truncate(prompt, 50),
+                        truncate(str(err), 120),
                     )
                     time.sleep(wait)
 
@@ -73,7 +94,11 @@ class LLMClient:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
+    from app.llm.log import new_trace_id, setup_logging
+
+    setup_logging("INFO")
+    new_trace_id()
+
     c = LLMClient()
     ans, tokens = c.chat("用一句话解释什么是 RAG。")
     print(ans)

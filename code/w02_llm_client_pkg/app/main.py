@@ -2,14 +2,14 @@
 
 只要能打印出回复和 token 数，Day 1 就算完成。
 """
-import logging
-
 from app.llm.client import LLMClient
-
-logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+from app.llm.log import new_trace_id, setup_logging
 
 
 def main() -> None:
+    setup_logging("INFO")   # 只在入口调一次，业务代码里不要 basicConfig
+    new_trace_id()          # 本次运行的所有日志自动带同一个 trace_id
+
     client = LLMClient()
     ans, tokens = client.chat("用一句话解释什么是 RAG。")
     print("-" * 40)
