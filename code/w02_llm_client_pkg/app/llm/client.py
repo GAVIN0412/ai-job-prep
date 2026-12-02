@@ -8,7 +8,10 @@ Day 2 的核心产物。三个设计点，面试可以直接讲：
 import logging
 import time
 
-from openai import APIError, APITimeoutError, OpenAI, RateLimitError
+from openai import OpenAI
+
+from app.llm.exceptions import LLMError, map_openai_error
+
 
 from app.config import LLMConfig
 
@@ -31,7 +34,13 @@ class LLMClient:
         system: str = "你是一个简洁的助手。",
         retries: int = 3,
     ) -> tuple[str, int]:
-        """返回 (回答文本, 消耗的 token 总数)。失败时返回 ("", 0)。"""
+        """返回 (回答文本, 消耗 token 总数)。
+
+        失败时抛出 LLMError 子类，不再返回 ("", 0)。
+        调用方可以用 except LLMError 统一捕获，用 err.retryable 判断。
+        """
+        last_err: LLMError | None = None
+
         for i in range(retries):
             try:
                 resp = self.client.chat.completions.create(
@@ -42,16 +51,25 @@ class LLMClient:
                     ],
                 )
                 return resp.choices[0].message.content or "", resp.usage.total_tokens
-            except RateLimitError:
-                wait = 2 ** i
-                log.warning("触发限流，%ss 后重试（第 %s 次）", wait, i + 1)
-                time.sleep(wait)
-            except APITimeoutError:
-                log.warning("请求超时，立即重试（第 %s 次）", i + 1)
-            except APIError as e:
-                log.error("接口错误，不再重试：%s", e)
-                break
-        return "", 0
+
+            except Exception as e:
+                err = map_openai_error(e)
+
+                if not err.retryable:
+                    log.error("不可重试：%s", type(err).__name__)
+                    raise err from e
+
+                last_err = err
+                if i < retries - 1:
+                    wait = 2 ** i
+                    log.warning(
+                        "可重试 %s，%ss 后重试（第 %s/%s 次）",
+                        type(err).__name__, wait, i + 1, retries,
+                    )
+                    time.sleep(wait)
+
+        raise last_err
+
 
 
 if __name__ == "__main__":
