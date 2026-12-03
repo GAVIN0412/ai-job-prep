@@ -58,6 +58,11 @@ def setup_logging(level: str = "INFO") -> None:
     root.addHandler(handler)
     root.setLevel(level)
 
+    # 第三方库降噪：httpx/httpcore 每发一个请求就打一条 INFO，
+    # 接上 RAG 之后一次问答十几条，业务日志会被彻底淹没。
+    for noisy in ("httpx", "httpx2", "httpcore", "httpcore2", "openai._base_client"):
+        logging.getLogger(noisy).setLevel("WARNING")
+
     logging.setLogRecordFactory(_record_factory)
 
 

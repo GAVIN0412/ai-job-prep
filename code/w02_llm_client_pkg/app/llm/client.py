@@ -13,6 +13,7 @@ from openai import OpenAI
 from app.config import LLMConfig
 from app.llm.exceptions import LLMError, map_openai_error
 from app.llm.log import truncate
+from app.llm.retry import retry
 
 log = logging.getLogger(__name__)
 
@@ -25,72 +26,43 @@ class LLMClient:
             api_key=self.cfg.api_key,
             base_url=self.cfg.base_url,
             timeout=timeout,
+            # SDK 默认 max_retries=2，会让「重试 3 次」变成 3×3=9 次请求、
+            # 总耗时 22 秒。重试策略只能有一处，否则退避时间不可预测。
+            max_retries=0,
         )
 
+    @retry(max_attempts=3, base=1.0)
     def chat(
-        self,
-        prompt: str,
-        system: str = "你是一个简洁的助手。",
-        retries: int = 3,
+            self,
+            prompt: str,
+            system: str = "你是一个简洁的助手。",
     ) -> tuple[str, int]:
-        """返回 (回答文本, 消耗 token 总数)。
+        t0 = time.perf_counter()
+        try:
+            resp = self.client.chat.completions.create(
+                model=self.cfg.model,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+            )
+        except Exception as e:
+            err = map_openai_error(e)
+            # 可重试的失败不在这里记日志：要不要再试、等多久是 retry 装饰器的职责，
+            # 它每一轮都会记一条。这里再记一条，等于同一次失败报两遍。
+            if not err.retryable:
+                log.error("不可重试 type=%s status=%s elapsed=%.0fms prompt=%r err=%s",
+                          type(err).__name__, getattr(e, "status_code", "-"),
+                          (time.perf_counter() - t0) * 1000,
+                          truncate(prompt, 50), truncate(str(err), 120))
+            raise err from e
 
-        失败时抛出 LLMError 子类，不再返回 ("", 0)。
-        调用方可以用 except LLMError 统一捕获，用 err.retryable 判断。
-        """
-        last_err: LLMError | None = None
-
-        for i in range(retries):
-            t0 = time.perf_counter()
-            try:
-                resp = self.client.chat.completions.create(
-                    model=self.cfg.model,
-                    messages=[
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": prompt},
-                    ],
-                )
-                ans = resp.choices[0].message.content or ""
-                tokens = resp.usage.total_tokens
-                log.info(
-                    "调用成功 model=%s tokens=%s latency=%.0fms prompt=%r",
-                    self.cfg.model, tokens,
-                    (time.perf_counter() - t0) * 1000,
-                    truncate(prompt, 50),
-                )
-                return ans, tokens
-
-            except Exception as e:
-                err = map_openai_error(e)
-                elapsed = (time.perf_counter() - t0) * 1000
-
-                # 分支一：不可重试，立刻抛出
-                if not err.retryable:
-                    log.error(
-                        "不可重试 type=%s status=%s attempt=%d/%d elapsed=%.0fms prompt=%r err=%s",
-                        type(err).__name__,
-                        getattr(e, "status_code", "-"),
-                        i + 1, retries, elapsed,
-                        truncate(prompt, 50),
-                        truncate(str(err), 120),
-                    )
-                    raise err from e
-
-                # 分支二：可重试，等待后再来
-                last_err = err
-                if i < retries - 1:
-                    wait = 2 ** i
-                    log.warning(
-                        "可重试 type=%s attempt=%d/%d elapsed=%.0fms wait=%ss prompt=%r err=%s",
-                        type(err).__name__,
-                        i + 1, retries, elapsed, wait,
-                        truncate(prompt, 50),
-                        truncate(str(err), 120),
-                    )
-                    time.sleep(wait)
-
-        raise last_err
-
+        ans = resp.choices[0].message.content or ""
+        tokens = resp.usage.total_tokens
+        log.info("调用成功 model=%s tokens=%s latency=%.0fms prompt=%r",
+                 self.cfg.model, tokens, (time.perf_counter() - t0) * 1000,
+                 truncate(prompt, 50))
+        return ans, tokens
 
 
 if __name__ == "__main__":
